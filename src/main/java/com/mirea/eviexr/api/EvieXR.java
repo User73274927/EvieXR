@@ -1,15 +1,24 @@
 package com.mirea.eviexr.api;
 
+import com.mirea.eviexr.api.event.EventCondition;
+import com.mirea.eviexr.api.event.EventDispatchException;
+import com.mirea.eviexr.api.event.InputEvent;
+import com.mirea.eviexr.api.event.Subscription;
+import com.mirea.eviexr.impl.event.EventRules;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 
-/** Собирает кадры ввода. Приложение использует экземпляр из одного потока. */
+/** Собирает кадры ввода и обрабатывает события. Приложение использует экземпляр из одного потока. */
 public final class EvieXR {
     private final Map<String, InputAdapter> adapters = new LinkedHashMap<>();
     private final Map<DeviceKey, ConnectedDevice<?>> devices = new LinkedHashMap<>();
+    private final EventRules eventRules = new EventRules();
     private InputFrame currentFrame = new InputFrame(0, Map.of());
     private boolean updating;
+    private boolean dispatching;
 
     /** Создаёт экземпляр с пустым начальным кадром. */
     public EvieXR() {
@@ -64,11 +73,71 @@ public final class EvieXR {
     }
 
     /**
-     * Читает подключённые устройства по одному разу в порядке подключения.
-     * Если контракт выбрасывает исключение, оно передаётся вызывающему коду,
-     * а содержимое и номер текущего кадра сохраняются.
+     * Регистрирует активное правило возникновения события.
+     * Изменения правил из обработчиков применяются к следующему кадру.
+     *
+     * @param ruleId уникальный непустой идентификатор правила
+     * @param condition условие события
+     * @throws IllegalArgumentException если идентификатор пуст или уже занят
+     * @throws IllegalStateException если идёт опрос устройств или проверка условий
+     */
+    public void registerRule(String ruleId, EventCondition condition) {
+        requireRuleConfiguration();
+        requireId(ruleId);
+        eventRules.register(ruleId, condition);
+    }
+
+    /**
+     * Включает или отключает правило, сохраняя его подписки.
+     *
+     * @param ruleId идентификатор правила
+     * @param active включить ли правило
+     * @throws IllegalArgumentException если правило неизвестно
+     * @throws IllegalStateException если идёт опрос устройств или проверка условий
+     */
+    public void setRuleActive(String ruleId, boolean active) {
+        requireRuleConfiguration();
+        eventRules.setActive(ruleId, active);
+    }
+
+    /**
+     * Удаляет правило вместе с его подписками.
+     *
+     * @param ruleId идентификатор правила
+     * @return было ли правило удалено
+     * @throws IllegalStateException если идёт опрос устройств или проверка условий
+     */
+    public boolean removeRule(String ruleId) {
+        requireRuleConfiguration();
+        return eventRules.remove(ruleId);
+    }
+
+    /**
+     * Подписывает обработчик на правило. Подписка из обработчика действует со следующего кадра.
+     *
+     * @param ruleId идентификатор правила
+     * @param handler обработчик события
+     * @return подписка, которую можно отменить вызовом close()
+     * @throws IllegalArgumentException если правило неизвестно
+     * @throws IllegalStateException если идёт опрос устройств или проверка условий
+     */
+    public Subscription subscribe(String ruleId, Consumer<InputEvent> handler) {
+        requireRuleConfiguration();
+        Subscription subscription = eventRules.subscribe(ruleId, handler);
+        return () -> {
+            requireRuleConfiguration();
+            subscription.close();
+        };
+    }
+
+    /**
+     * Читает устройства в порядке подключения, проверяет условия и публикует кадр.
+     * Затем вызывает обработчики в порядке регистрации правил и подписок.
+     * При ошибке чтения или проверки условия текущий кадр сохраняется.
      *
      * @throws IllegalStateException если обновление уже выполняется
+     * @throws EventDispatchException если обработчик выбросил RuntimeException.
+     *         Остальные обработчики вызываются, кадр остаётся опубликованным
      */
     public void update() {
         requireIdle();
@@ -79,8 +148,13 @@ public final class EvieXR {
                 var ref = device.ref();
                 device.contract().getState(ref.localId()).ifPresent(state -> states.put(ref, state));
             }
-            currentFrame = new InputFrame(currentFrame.number() + 1, states);
+            var nextFrame = new InputFrame(currentFrame.number() + 1, states);
+            Runnable dispatch = eventRules.prepareDispatch(currentFrame, nextFrame);
+            currentFrame = nextFrame;
+            dispatching = true;
+            dispatch.run();
         } finally {
+            dispatching = false;
             updating = false;
         }
     }
@@ -97,6 +171,12 @@ public final class EvieXR {
     private void requireIdle() {
         if (updating) {
             throw new IllegalStateException("Идёт обновление кадра ввода");
+        }
+    }
+
+    private void requireRuleConfiguration() {
+        if (!dispatching) {
+            requireIdle();
         }
     }
 

@@ -1,0 +1,12 @@
+1 16
+AXIS right trigger 0.69
+1 16
+AXIS right trigger 0.7
+1 16
+AXIS right trigger 0.9
+1 16
+AXIS right trigger 0.7
+1 16
+AXIS right trigger 0.69
+1 16
+AXIS right trigger 0.8

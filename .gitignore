@@ -1,6 +1,6 @@
 .gradle
 build/
-/src/test/
+/src/test/resources/test/output.txt
 !gradle/wrapper/gradle-wrapper.jar
 !**/src/main/**/build/
 !**/src/test/**/build/

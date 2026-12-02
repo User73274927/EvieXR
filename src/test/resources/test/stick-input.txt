@@ -1,0 +1,10 @@
+1 16
+STICK right stick 0.125 0
+1 16
+STICK right stick 0.625 0
+1 16
+STICK right stick 0.625 0 1
+1 16
+STICK right stick 0.625 0 0
+1 16
+STICK right stick 0 0
